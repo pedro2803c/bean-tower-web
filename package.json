@@ -1,0 +1,21 @@
+{
+  "name": "bean-tower-web",
+  "version": "0.1.0",
+  "description": "BEAN TOWER — protótipo 3D jogável para navegador (Three.js + Rapier)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test:smoke": "node tests/smoke.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.1",
+    "vite": "^8.4.0"
+  }
+}
