@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { Rock } from '../entities/Props.js';
 import { SpikeTrap, buildTrapMesh } from '../entities/Trap.js';
-import { LAYOUT } from '../world/layout.js';
+import { LAYOUT, solidGroundY } from '../world/layout.js';
 import { mat, basic } from '../core/materials.js';
+import { DrawnRock } from '../entities/DrawnRock.js';
+import { validateStroke } from './RockShape.js';
+import { ROCK_DRAW, ROCK_LAUNCH, rockLimits } from '../config/gameplay.js';
 
 export const TOOLS = [
-  { id: 'rock', key: '1', name: 'Pedra', icon: '🪨', cost: 10, cooldown: 0.35, hint: 'Clique para derrubar uma pedra do céu. Esmague os invasores!' },
-  { id: 'scissors', key: '2', name: 'Tesoura', icon: '✂️', cost: 0, cooldown: 0, hint: 'Clique ou arraste sobre cordas: ponte, alçapão e pedregulhos pendurados.' },
-  { id: 'trap', key: '3', name: 'Espinhos', icon: '📌', cost: 30, cooldown: 0.4, hint: 'Clique no chão para montar espinhos (máx. 3). Fora da ponte e do alçapão.' },
-  { id: 'sneeze', key: '4', name: 'Espirro', icon: '🤧', cost: 20, cooldown: 1.0, hint: 'O Rei espirra com o narigão e arremessa tudo na área — até para a lava!' },
+  { id: 'rock', key: '1', name: 'Pedra', icon: 'rock', cost: ROCK_LAUNCH.cost, cooldown: ROCK_LAUNCH.cooldown, hint: 'Desenhe o contorno da pedra · depois arraste para trás e solte para lançar.' },
+  { id: 'scissors', key: '2', name: 'Tesoura', icon: 'scissors', cost: 0, cooldown: 0, hint: 'Clique ou arraste sobre cordas: ponte, alçapão e pedregulhos pendurados.' },
+  { id: 'trap', key: '3', name: 'Espinhos', icon: 'spikes', cost: 30, cooldown: 0.4, hint: 'Clique no chão para montar espinhos (máx. 3). Fora da ponte e do alçapão.' },
+  { id: 'sneeze', key: '4', name: 'Espirro', icon: 'sneeze', cost: 20, cooldown: 1.0, hint: 'O Rei espirra com o narigão e arremessa tudo na área — até para a lava!' },
 ];
 export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
 
@@ -43,7 +46,269 @@ export class Tools {
     this.last = null;
     this.trail = [];
     this.hoverRope = null;
+    // Draw Your Rock: idle | drawing | ready | aiming
+    this.rock = { state: 'idle', stroke: [], strokePx: [], live: null, held: null, aim: null, reject: null, t: 0 };
     this.buildPreviews();
+  }
+
+  // ================================================================ DRAW YOUR ROCK
+  get rockState() { return this.rock.state; }
+
+  /** Cancela o passo atual da pedra. Retorna true se havia algo para cancelar. */
+  cancel() {
+    const R = this.rock;
+    if (R.state === 'aiming') { R.state = 'ready'; R.aim = null; this.game.ui.rockStatus?.('Mira cancelada — arraste de novo para lançar', 'info'); return true; }
+    if (R.state === 'drawing') { R.state = 'idle'; R.stroke = []; R.strokePx = []; R.live = null; this.game.ui.rockMeter?.(null); return true; }
+    if (R.state === 'ready') { this.discardRock(); this.game.ui.rockStatus?.('Pedra descartada', 'info'); return true; }
+    return false;
+  }
+
+  discardRock() {
+    const R = this.rock;
+    if (R.held && !R.held.removed) {
+      const p = R.held.body.translation();
+      this.game.particles.dust(p.x, p.y, 6);
+      R.held.remove();
+    }
+    R.held = null; R.aim = null; R.state = 'idle';
+    this.game.ui.rockMeter?.(null);
+  }
+
+  rockPointerDown(ptr) {
+    const g = this.game;
+    const R = this.rock;
+    if (R.state === 'ready') {
+      R.aim = { sx: ptr.sx, sy: ptr.sy, cx: ptr.sx, cy: ptr.sy };
+      R.state = 'aiming';
+      return;
+    }
+    if (R.state !== 'idle') return;
+    if (this.cd.rock > 0) return;
+    if (g.energy < TOOL_BY_ID.rock.cost) {
+      g.sfx.play('deny');
+      g.floater('Sem energia!', ptr.world.x, ptr.world.y + 1, 'bad');
+      g.ui.deny?.('rock');
+      return;
+    }
+    R.state = 'drawing';
+    R.strokePx = [{ x: ptr.sx, y: ptr.sy }];
+    R.live = null;
+    R.reject = null;
+  }
+
+  rockPointerMove(ptr) {
+    const R = this.rock;
+    if (R.state === 'drawing') {
+      const last = R.strokePx.at(-1);
+      if (Math.hypot(ptr.sx - last.x, ptr.sy - last.y) < ROCK_DRAW.sampleSpacingPx) return;
+      R.strokePx.push({ x: ptr.sx, y: ptr.sy });
+      if (R.strokePx.length > 600) R.strokePx.shift();
+      // validação ao vivo (como se o traço fechasse agora) para o medidor de capacidade
+      if (R.strokePx.length % 3 === 0) {
+        const w = this.strokeWorld();
+        R.live = validateStroke(w.concat([w[0]]), rockLimits(this.game.phase));
+        this.game.ui.rockMeter?.(R.live, rockLimits(this.game.phase));
+      }
+    } else if (R.state === 'aiming') {
+      R.aim.cx = ptr.sx; R.aim.cy = ptr.sy;
+    }
+  }
+
+  rockPointerUp() {
+    const g = this.game;
+    const R = this.rock;
+    if (R.state === 'drawing') {
+      const limits = rockLimits(g.phase);
+      const v = validateStroke(this.strokeWorld(), limits);
+      g.ui.rockMeter?.(v, limits);
+      if (!v.ok) {
+        R.reject = { px: R.strokePx.slice(), t: 1.6, reason: v.reason };
+        R.state = 'idle';
+        g.sfx.play('deny');
+        g.ui.rockStatus?.(v.reason, 'error');
+        return;
+      }
+      return this.createRock(v);
+    }
+    if (R.state === 'aiming') {
+      const shot = this.aimShot();
+      if (!shot.valid) {
+        R.state = 'ready'; R.aim = null;
+        g.ui.rockStatus?.('Mira cancelada — arraste mais longe para lançar', 'info');
+        return;
+      }
+      const tool = TOOL_BY_ID.rock;
+      if (g.energy < tool.cost) {
+        R.state = 'ready'; R.aim = null;
+        g.sfx.play('deny'); g.ui.deny?.('rock');
+        g.ui.rockStatus?.('Sem energia para lançar', 'error');
+        return;
+      }
+      const rock = R.held;
+      rock.launch(shot.jx, shot.jy, -shot.dirX * 0.6 * shot.mass);
+      g.energy -= tool.cost;
+      this.cd.rock = tool.cooldown;
+      g.tower.act('rock');
+      g.stats.toolsUsed++;
+      g.sfx.play('snip');
+      this.lastShot = shot;
+      R.held = null; R.aim = null; R.state = 'idle';
+      g.ui.rockMeter?.(null);
+    }
+  }
+
+  /**
+   * O traço é guardado em pixels de tela (o que o jogador vê) e só convertido para o plano
+   * do cenário aqui, com a câmera atual: mover a câmera durante o desenho não deforma a pedra.
+   */
+  strokeWorld() {
+    return this.rock.strokePx.map((p) => this.game.screenToPlane(p.x, p.y));
+  }
+
+  /** Passo 3: gera geometria 3D + corpo físico e segura a pedra na âncora. */
+  createRock(v) {
+    const g = this.game;
+    const A = ROCK_LAUNCH.anchor;
+    const rock = new DrawnRock(g, v.outline, v.stats, A.x, A.y);
+    this.rock.held = rock;
+    this.rock.state = 'ready';
+    this.rock.t = 0;
+    g.particles.dust(A.x, A.y, 10);
+    g.sfx.play('click');
+    g.ui.rockStatus?.('Pedra pronta! Arraste para trás e solte para lançar', 'success');
+    return rock;
+  }
+
+  /** Calcula o lançamento a partir do arraste (direção oposta, força pela distância). */
+  aimShot() {
+    const g = this.game;
+    const R = this.rock;
+    const L = ROCK_LAUNCH;
+    const rock = R.held;
+    if (!rock || !R.aim) return { valid: false };
+    const dx = R.aim.cx - R.aim.sx, dy = R.aim.cy - R.aim.sy;
+    const drag = Math.hypot(dx, dy);
+    const H = g.height || 900;
+    const dead = L.deadZone * H, full = L.maxDrag * H;
+    const valid = drag >= dead;
+    const power = Math.max(0, Math.min(1, (drag - dead) / Math.max(1, full - dead)));
+    // tela: y para baixo. Lançamento = oposto ao arraste → (−dx, +dy) no mundo
+    const dirX = drag > 0 ? -dx / drag : -1, dirY = drag > 0 ? dy / drag : 0;
+    const m = rock.stats.mass;
+    const vRef = L.minSpeed + (L.maxSpeed - L.minSpeed) * power;
+    let J = vRef * Math.sqrt(m * L.refMass);
+    J = Math.max(L.minImpulse, Math.min(L.maxImpulse, J));
+    J = Math.min(J, L.speedCap * m);
+    const speed = J / m;
+    return { valid, power, drag, dirX, dirY, jx: dirX * J, jy: dirY * J, impulse: J, speed, mass: m };
+  }
+
+  /** Trajetória balística estimada (mesma gravidade do mundo Rapier, sem colisões). */
+  trajectory(shot, n = 40) {
+    const A = this.rock.held ? this.rock.held.body.translation() : ROCK_LAUNCH.anchor;
+    const gy = this.game.physics.world.gravity.y;
+    const pts = [];
+    const T = ROCK_LAUNCH.previewTime;
+    for (let i = 1; i <= n; i++) {
+      const t = (i / n) * T;
+      const x = A.x + shot.dirX * shot.speed * t;
+      const y = A.y + shot.dirY * shot.speed * t + 0.5 * gy * t * t;
+      const ground = solidGroundY(x);
+      pts.push({ x, y });
+      if (y < (ground ?? LAYOUT.lavaY)) break;
+    }
+    return pts;
+  }
+
+  updateRock(dt) {
+    const R = this.rock;
+    if (R.reject) { R.reject.t -= dt; if (R.reject.t <= 0) { R.reject = null; if (R.state === 'idle') this.game.ui.rockMeter?.(null); } }
+    if (R.held && R.held.removed) { R.held = null; if (R.state === 'ready' || R.state === 'aiming') R.state = 'idle'; }
+    if (R.held && (R.state === 'ready' || R.state === 'aiming')) {
+      R.t += dt;
+      const A = ROCK_LAUNCH.anchor;
+      R.held.holdAt(A.x, A.y + Math.sin(R.t * 3) * 0.08, Math.sin(R.t * 1.7) * 0.06);
+    }
+  }
+
+  drawRockUI(ctx) {
+    const g = this.game;
+    const R = this.rock;
+    ctx.save();
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    const path = (pts, close) => {
+      ctx.beginPath();
+      pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      if (close) ctx.closePath();
+    };
+    if (R.state === 'drawing' && R.strokePx.length > 1) {
+      const bad = R.live && !R.live.ok && R.live.code === 'limit';
+      ctx.strokeStyle = '#22082e'; ctx.lineWidth = 9; path(R.strokePx); ctx.stroke();
+      ctx.strokeStyle = bad ? '#ff5a5a' : '#ffd23f'; ctx.lineWidth = 5; path(R.strokePx); ctx.stroke();
+      // linha de fechamento
+      ctx.setLineDash([6, 8]); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.7)';
+      path([R.strokePx.at(-1), R.strokePx[0]]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(R.strokePx[0].x, R.strokePx[0].y, 6, 0, 7); ctx.fill();
+    }
+    if (R.reject) {
+      const k = Math.min(1, R.reject.t / 0.6);
+      ctx.globalAlpha = k;
+      ctx.strokeStyle = '#ff3b3b'; ctx.lineWidth = 5; ctx.setLineDash([10, 7]);
+      path(R.reject.px, true); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(232,50,60,.18)'; ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    if ((R.state === 'ready' || R.state === 'aiming') && R.held && !R.held.removed) {
+      const p = R.held.body.translation();
+      const s = g.toScreen(_v.set(p.x, p.y, 0));
+      const rad = 18 + 26 * Math.sqrt(R.held.stats.area);
+      if (R.state === 'ready') {
+        ctx.strokeStyle = `rgba(255,210,63,${0.55 + 0.35 * Math.sin(R.t * 5)})`; ctx.lineWidth = 3;
+        ctx.setLineDash([8, 6]); ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      } else {
+        const shot = this.aimShot();
+        // elástico do arraste
+        ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 3;
+        path([{ x: R.aim.sx, y: R.aim.sy }, { x: R.aim.cx, y: R.aim.cy }]); ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(R.aim.sx, R.aim.sy, 5, 0, 7); ctx.fill();
+        if (shot.valid) {
+          const col = shot.power < 0.5 ? `rgb(${Math.round(120 + 270 * shot.power)},220,80)` : `rgb(255,${Math.round(220 - 300 * (shot.power - 0.5))},60)`;
+          // trajetória estimada
+          const traj = this.trajectory(shot);
+          traj.forEach((w, i) => {
+            const q = g.toScreen(_v.set(w.x, w.y, 0));
+            ctx.globalAlpha = 1 - i / (traj.length + 4);
+            ctx.fillStyle = '#22082e'; ctx.beginPath(); ctx.arc(q.x, q.y, 5.5, 0, 7); ctx.fill();
+            ctx.fillStyle = col; ctx.beginPath(); ctx.arc(q.x, q.y, 3.8, 0, 7); ctx.fill();
+          });
+          ctx.globalAlpha = 1;
+          // seta de direção/força
+          const len = rad + 20 + 90 * shot.power;
+          const ex = s.x + shot.dirX * len, ey = s.y - shot.dirY * len;
+          ctx.strokeStyle = '#22082e'; ctx.lineWidth = 11; path([{ x: s.x, y: s.y }, { x: ex, y: ey }]); ctx.stroke();
+          ctx.strokeStyle = col; ctx.lineWidth = 6; path([{ x: s.x, y: s.y }, { x: ex, y: ey }]); ctx.stroke();
+          const ang = Math.atan2(ey - s.y, ex - s.x);
+          ctx.fillStyle = col; ctx.strokeStyle = '#22082e'; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(ex + Math.cos(ang) * 14, ey + Math.sin(ang) * 14);
+          ctx.lineTo(ex + Math.cos(ang + 2.4) * 14, ey + Math.sin(ang + 2.4) * 14);
+          ctx.lineTo(ex + Math.cos(ang - 2.4) * 14, ey + Math.sin(ang - 2.4) * 14); ctx.closePath(); ctx.stroke(); ctx.fill();
+          // indicador de força
+          const bx = s.x - 40, by = s.y + rad + 14;
+          ctx.fillStyle = 'rgba(10,2,18,.75)'; ctx.strokeStyle = '#22082e'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.roundRect(bx, by, 80, 12, 6); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(bx + 2, by + 2, 76 * Math.max(0.04, shot.power), 8, 4); ctx.fill();
+          ctx.font = '900 13px "Trebuchet MS", sans-serif'; ctx.textAlign = 'center';
+          ctx.lineWidth = 4; ctx.strokeStyle = '#22082e';
+          const label = `${Math.round(shot.power * 100)}% · ${shot.speed.toFixed(0)} m/s`;
+          ctx.strokeText(label, s.x, by + 28); ctx.fillStyle = '#fff'; ctx.fillText(label, s.x, by + 28);
+        } else {
+          ctx.font = '900 13px "Trebuchet MS", sans-serif'; ctx.textAlign = 'center';
+          ctx.lineWidth = 4; ctx.strokeStyle = '#22082e';
+          ctx.strokeText('solte aqui para cancelar', R.aim.sx, R.aim.sy - 14); ctx.fillStyle = '#fff'; ctx.fillText('solte aqui para cancelar', R.aim.sx, R.aim.sy - 14);
+        }
+      }
+    }
+    ctx.restore();
   }
 
   buildPreviews() {
@@ -71,6 +336,7 @@ export class Tools {
 
   select(id) {
     if (!TOOL_BY_ID[id] || this.current === id) return;
+    if (this.current === 'rock' && this.rock.state !== 'idle') this.cancelAllRock();
     this.current = id;
     this.game.sfx.play('click');
     this.game.ui.setTool(id);
@@ -106,6 +372,7 @@ export class Tools {
     this.last = { x: ptr.sx, y: ptr.sy };
     const id = this.current;
     const tool = TOOL_BY_ID[id];
+    if (id === 'rock') { this.rockPointerDown(ptr); return; }
     if (id === 'scissors') {
       this.trail.push({ x: ptr.sx, y: ptr.sy, t: performance.now() });
       this.cutAt(ptr.sx, ptr.sy);
@@ -115,11 +382,11 @@ export class Tools {
     if (g.energy < tool.cost) {
       g.sfx.play('deny');
       g.floater('Sem energia!', ptr.world.x, ptr.world.y + 1, 'bad');
+      g.ui.deny?.(id);
       return;
     }
     let done = false;
-    if (id === 'rock') done = this.dropRock(ptr.world.x);
-    else if (id === 'trap') done = this.placeTrap(ptr.world.x);
+    if (id === 'trap') done = this.placeTrap(ptr.world.x);
     else if (id === 'sneeze') done = this.sneeze(ptr.world.x, ptr.world.y);
     if (done) {
       g.energy -= tool.cost;
@@ -130,6 +397,7 @@ export class Tools {
   }
 
   pointerMove(ptr) {
+    if (this.current === 'rock' && this.game.state === 'playing') { this.rockPointerMove(ptr); return; }
     if (!this.down || this.current !== 'scissors' || this.game.state !== 'playing') return;
     const cur = { x: ptr.sx, y: ptr.sy };
     this.trail.push({ x: cur.x, y: cur.y, t: performance.now() });
@@ -138,11 +406,27 @@ export class Tools {
   }
 
   pointerUp() {
+    if (this.current === 'rock' && this.game.state === 'playing') this.rockPointerUp();
     this.down = false;
     this.last = null;
   }
 
+  /** Zera o estado sem tocar em entidades (usado ao recriar a fase). */
+  resetRock() {
+    this.rock = { state: 'idle', stroke: [], strokePx: [], live: null, held: null, aim: null, reject: null, t: 0 };
+    this.cd.rock = 0;
+    this.game.ui?.rockMeter?.(null);
+  }
+
+  cancelAllRock() {
+    const R = this.rock;
+    if (R.held) this.discardRock();
+    R.state = 'idle'; R.stroke = []; R.strokePx = []; R.live = null; R.aim = null;
+    this.game.ui.rockMeter?.(null);
+  }
+
   // ------------------------------------------------------------------ ações
+  /** LEGADO: pedra caindo do céu (sistema antigo). O jogador não usa mais; mantida para os testes automatizados. */
   dropRock(x) {
     x = Math.max(LAYOUT.spawnX + 1, Math.min(LAYOUT.tower.x - LAYOUT.tower.radius - 0.8, x));
     const r = 0.58 + Math.random() * 0.12;
@@ -226,21 +510,15 @@ export class Tools {
   // ------------------------------------------------------------------ frame
   update(dt, ptr) {
     for (const k in this.cd) this.cd[k] = Math.max(0, this.cd[k] - dt);
+    this.updateRock(dt);
     const g = this.game;
     this.hidePreviews();
     if (this.hoverRope) { this.hoverRope.hover = false; this.hoverRope = null; }
     if (g.state !== 'playing' || !ptr.inside) return;
     const id = this.current;
     const wx = ptr.world.x, wy = ptr.world.y;
-    if (id === 'rock') {
-      const x = Math.max(LAYOUT.spawnX + 1, Math.min(LAYOUT.tower.x - LAYOUT.tower.radius - 0.8, wx));
-      const gy = this.groundAt(x);
-      this.rockLine.visible = this.rockRing.visible = true;
-      this.rockLine.position.set(x, (gy + 19) / 2, 0);
-      this.rockLine.scale.y = 19 - gy;
-      this.rockRing.position.set(x, gy + 0.06, 0);
-      this.rockRing.material = basic(this.ready('rock') ? '#ffe066' : '#ff5a5a', { opacity: 0.8, depthWrite: false, side: THREE.DoubleSide });
-    } else if (id === 'trap') {
+    // a Pedra desenha a própria interface no canvas 2D (drawRockUI)
+    if (id === 'trap') {
       const ok = this.trapValid(wx) && this.ready('trap');
       this.trapGhost.visible = true;
       this.trapGhost.position.set(wx, this.groundAt(wx), 0);
@@ -263,6 +541,7 @@ export class Tools {
   }
 
   drawTrail(ctx) {
+    this.drawRockUI(ctx);
     const now = performance.now();
     this.trail = this.trail.filter((p) => now - p.t < 180);
     if (this.trail.length < 2) return;

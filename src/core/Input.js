@@ -17,8 +17,13 @@ export class Input {
     document.body.classList.toggle('touch', this.touch);
     this.wireTouch();
 
+    // Só um ponteiro controla a ferramenta (evita que um 2º dedo estrague o desenho/mira).
+    this.activeId = null;
     canvas.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) { game.tools.cancel?.(); return; } // botão direito cancela
       if (e.button !== 0) return;
+      if (this.activeId !== null && this.activeId !== e.pointerId) return;
+      this.activeId = e.pointerId;
       this.move(e);
       canvas.setPointerCapture?.(e.pointerId);
       game.sfx.unlock();
@@ -26,11 +31,23 @@ export class Input {
       game.tools.pointerDown(this.pointer);
     });
     window.addEventListener('pointermove', (e) => {
+      if (this.activeId !== null && e.pointerId !== this.activeId) return;
       this.move(e);
       this.updateWorld(game.camera);
       game.tools.pointerMove(this.pointer);
     });
-    window.addEventListener('pointerup', () => game.tools.pointerUp());
+    window.addEventListener('pointerup', (e) => {
+      if (this.activeId !== null && e.pointerId !== this.activeId) return;
+      this.activeId = null;
+      game.tools.pointerUp();
+    });
+    // toque interrompido pelo sistema (notificação, gesto): cancela o gesto em andamento
+    window.addEventListener('pointercancel', (e) => {
+      if (e.pointerId !== this.activeId) return;
+      this.activeId = null;
+      if (game.tools.rockState === 'drawing' || game.tools.rockState === 'aiming') game.tools.cancel();
+      game.tools.pointerUp();
+    });
     canvas.addEventListener('pointerleave', () => { this.pointer.inside = false; });
     canvas.addEventListener('pointerenter', () => { this.pointer.inside = true; });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());

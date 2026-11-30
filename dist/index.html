@@ -2,11 +2,12 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#21152F" />
   <title>BEAN TOWER — Fase 1</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cellipse cx='50' cy='55' rx='32' ry='42' fill='%23c4553a'/%3E%3Ccircle cx='50' cy='52' r='12' fill='%23e07a5a'/%3E%3C/svg%3E" />
-  <script type="module" crossorigin src="/assets/index-BENpaPP6.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-Dobqql84.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cellipse cx='50' cy='55' rx='32' ry='42' fill='%23FF7626' stroke='%2321152F' stroke-width='6'/%3E%3Ccircle cx='50' cy='58' r='14' fill='%23E83C43' stroke='%2321152F' stroke-width='5'/%3E%3C/svg%3E" />
+  <script type="module" crossorigin src="/assets/index-C5fYCmZp.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-DorftXOZ.css">
 </head>
 <body>
   <div id="app">
@@ -20,25 +21,35 @@
       <div class="hud-top">
         <div class="panel stats">
           <div class="bar-row">
-            <span class="bar-label">🏰 Torre</span>
+            <span class="bar-label"><i class="ico" data-icon="heart"></i>Torre</span>
             <div class="bar"><div id="tower-bar" class="fill hp"></div></div>
             <span id="tower-text" class="bar-num">150</span>
           </div>
           <div class="bar-row">
-            <span class="bar-label">⚡ Energia</span>
+            <span class="bar-label"><i class="ico" data-icon="bolt"></i>Energia</span>
             <div class="bar"><div id="energy-bar" class="fill energy"></div></div>
             <span id="energy-text" class="bar-num">50</span>
           </div>
         </div>
         <div class="panel wave">
           <div id="wave-text">Onda 1/5</div>
-          <div id="enemy-text">Inimigos: 0 vivos · 0/0 derrotados</div>
+          <div class="enemy-row"><i class="ico" data-icon="enemy"></i><span id="enemy-text">Inimigos: 0 vivos · 0/0 derrotados</span></div>
           <button id="btn-call-wave" class="small hidden">Chamar onda agora (Espaço)</button>
         </div>
         <div class="panel corner">
-          <button id="btn-mute" class="icon" title="Som (M)">🔊</button>
-          <button id="btn-pause" class="icon" title="Pausar (P / Esc)">⏸</button>
+          <button id="btn-mute" class="icon" data-tip="Som (M)" aria-label="Som (M)"><i class="ico" data-icon="sound"></i></button>
+          <button id="btn-pause" class="icon" data-tip="Pausar (P / Esc)" aria-label="Pausar"><i class="ico" data-icon="pause"></i></button>
         </div>
+      </div>
+      <!-- Draw Your Rock: capacidade da pedra (aparece ao desenhar/mirar) -->
+      <div id="rock-panel" class="panel rock-panel hidden" aria-live="polite">
+        <div class="rock-title"><span><i class="ico" data-icon="rock"></i>Capacidade</span><span id="rock-phase" class="badge">Fase 1</span></div>
+        <div class="bar-row"><span class="bar-label" title="Área do contorno (m²)">Área m²</span><div class="bar"><div id="rm-area" class="fill gold"></div></div><span id="rm-area-t" class="bar-num"></span></div>
+        <div class="bar-row"><span class="bar-label" title="Volume (m³)">Vol. m³</span><div class="bar"><div id="rm-volume" class="fill gold"></div></div><span id="rm-volume-t" class="bar-num"></span></div>
+        <div class="bar-row"><span class="bar-label" title="Massa (kg)">Massa kg</span><div class="bar"><div id="rm-mass" class="fill gold"></div></div><span id="rm-mass-t" class="bar-num"></span></div>
+        <div class="bar-row"><span class="bar-label" title="Partes convexas (complexidade)">Partes</span><div class="bar"><div id="rm-pieces" class="fill gold"></div></div><span id="rm-pieces-t" class="bar-num"></span></div>
+        <div id="rock-msg" class="rock-msg"></div>
+        <button id="btn-rock-cancel" class="small btn-danger hidden"><i class="ico" data-icon="close"></i>Descartar pedra (Esc)</button>
       </div>
       <div id="banner" class="hidden"><div id="banner-title"></div><div id="banner-sub"></div></div>
       <div class="hud-bottom">
@@ -61,17 +72,23 @@
     <!-- Menu inicial -->
     <div id="menu" class="overlay">
       <div class="menu-card">
-        <h1 class="logo"><span>BEAN</span><span>TOWER</span></h1>
+        <div class="logo-wrap">
+          <i class="ico logo-crown" data-icon="crown"></i>
+          <h1 class="logo"><span>BEAN</span><span>TOWER</span></h1>
+          <div class="ribbon">O Reino Caótico dos Feijões</div>
+        </div>
         <p class="subtitle">Fase 1 — A Ponte do Vulcão</p>
-        <button id="btn-play" class="big">▶ JOGAR</button>
-        <button id="btn-howto" class="mid">Como jogar</button>
-        <div id="howto" class="howto hidden">
+        <div class="btn-row">
+          <button id="btn-play" class="big"><i class="ico" data-icon="play"></i>JOGAR</button>
+          <button id="btn-howto" class="mid"><i class="ico" data-icon="help"></i>Como jogar</button>
+        </div>
+        <div id="howto" class="howto panel-sunken hidden">
           <p>Os feijões invasores querem tomar a <b>Torre dos Feijões</b>. Defenda-a usando o cenário!</p>
           <ul>
-            <li><b>1 · 🪨 Pedra</b> — clique para derrubar uma pedra do céu.</li>
-            <li><b>2 · ✂️ Tesoura</b> — clique/arraste sobre cordas: ponte, alçapão e pedras suspensas.</li>
-            <li><b>3 · 📌 Espinhos</b> — monte armadilhas no chão.</li>
-            <li><b>4 · 🤧 Espirro</b> — o Rei espirra e arremessa tudo (até na lava!).</li>
+            <li><i class="ico" data-icon="rock"></i><b>1 · Pedra</b> — <b>desenhe</b> o contorno da pedra; ela aparece ao lado do Rei. Depois <b>arraste para trás</b> (como um estilingue) e solte para lançar. Esc ou botão direito cancela.</li>
+            <li><i class="ico" data-icon="scissors"></i><b>2 · Tesoura</b> — clique/arraste sobre cordas: ponte, alçapão e pedras suspensas.</li>
+            <li><i class="ico" data-icon="spikes"></i><b>3 · Espinhos</b> — monte armadilhas no chão.</li>
+            <li><i class="ico" data-icon="sneeze"></i><b>4 · Espirro</b> — o Rei espirra e arremessa tudo (até na lava!).</li>
             <li>Barris de pólvora explodem com impacto. Caixotes seguram os invasores.</li>
             <li><b>A/D</b> ou <b>←/→</b> move a câmera · <b>roda do mouse</b> zoom · <b>P/Esc</b> pausa · <b>R</b> reinicia · <b>M</b> som · <b>Espaço</b> chama a próxima onda.</li>
           </ul>
@@ -84,24 +101,59 @@
     <div id="pause" class="overlay hidden">
       <div class="menu-card small-card">
         <h2>Pausado</h2>
-        <button id="btn-resume" class="big">Continuar</button>
-        <button id="btn-restart" class="mid">↻ Reiniciar fase</button>
-        <button id="btn-menu" class="mid">Menu principal</button>
+        <div class="btn-stack">
+          <button id="btn-resume" class="big"><i class="ico" data-icon="play"></i>Continuar</button>
+          <button id="btn-restart" class="mid"><i class="ico" data-icon="refresh"></i>Reiniciar fase</button>
+          <button id="btn-menu" class="mid"><i class="ico" data-icon="home"></i>Menu principal</button>
+        </div>
       </div>
     </div>
 
     <!-- Fim de jogo -->
     <div id="endscreen" class="overlay hidden">
       <div class="menu-card small-card">
+        <div id="confetti" class="confetti" aria-hidden="true"></div>
         <h2 id="end-title">VITÓRIA!</h2>
         <div id="end-stars" class="stars"></div>
         <div id="end-stats" class="end-stats"></div>
-        <button id="btn-again" class="big">↻ Jogar de novo</button>
-        <button id="btn-end-menu" class="mid">Menu principal</button>
+        <div class="btn-row">
+          <button id="btn-again" class="big"><i class="ico" data-icon="refresh"></i>Jogar de novo</button>
+          <button id="btn-end-menu" class="mid"><i class="ico" data-icon="home"></i>Menu principal</button>
+        </div>
       </div>
     </div>
 
-    <div id="loading" class="overlay"><div class="loading-text">Carregando física…</div></div>
+    <!-- Notificações e janela de confirmação (componentes globais) -->
+    <div id="toasts" aria-live="polite"></div>
+    <div id="confirm" class="modal-layer hidden" role="dialog" aria-modal="true">
+      <div class="card modal">
+        <h3 id="confirm-title">Tem certeza?</h3>
+        <p id="confirm-text"></p>
+        <div class="btn-row">
+          <button id="confirm-no" class="mid">Cancelar</button>
+          <button id="confirm-yes" class="mid btn-danger">Confirmar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Carregamento temático: cena ilustrada + progresso real + dicas -->
+    <div id="loading" class="overlay">
+      <div class="loading-scene" aria-hidden="true">
+        <div class="loading-art"></div>
+        <div class="loading-rock"></div>
+      </div>
+      <div class="loading-ui">
+        <div class="loading-text">Carregando…</div>
+        <div class="loading-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="loading-fill" class="loading-fill"></div>
+          <span id="loading-pct" class="loading-pct">0%</span>
+        </div>
+        <div class="tip-card">
+          <i class="ico" data-icon="bulb"></i><span class="tip-tag">DICA:</span>
+          <span id="loading-tip" class="tip-text"></span>
+        </div>
+      </div>
+    </div>
   </div>
 </body>
 </html>

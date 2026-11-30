@@ -15,6 +15,9 @@ import { UI } from '../ui/UI.js';
 
 const KILL_TEXT = { lava: '🔥 Na lava!', spikes: 'Espetado!', esmagado: 'Esmagado!', explosion: 'BUM!', trap: 'Espetado!' };
 const _p = new THREE.Vector3();
+const _ndc = new THREE.Vector2();
+const _ray = new THREE.Raycaster();
+const _plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 
 /** Núcleo do jogo: estados, loop, física em passo fixo, regras de vitória/derrota. */
 export class Game {
@@ -55,6 +58,7 @@ export class Game {
     this.time = 0;
     this.acc = 0;
     this.maxEnergy = 100;
+    this.phase = 1; // fase atual (só existe a Fase 1); define os limites de pedra
     this.timeScale = 1; // usado pelos testes automatizados para acelerar a simulação
     this.simTime = 0;
 
@@ -70,6 +74,7 @@ export class Game {
 
   // ================================================================ ciclo de fase
   resetLevel() {
+    this.tools?.resetRock();
     for (const r of [...this.ropes]) r.dispose();
     this.ropes = [];
     for (const t of this.traps) t.destroy(false);
@@ -142,6 +147,8 @@ export class Game {
   }
 
   onKey(code) {
+    if (this.ui.confirmOpen) { if (code === 'Escape') this.ui.closeConfirm(false); return; }
+    if (code === 'Escape' && this.state === 'playing' && this.tools.cancel()) return;
     if (code === 'Escape' || code === 'KeyP') { this.togglePause(); return; }
     if (code === 'KeyM') { this.ui.setMuted(this.sfx.toggleMute()); return; }
     if (code === 'KeyR' && this.state !== 'menu') { this.restart(); return; }
@@ -289,7 +296,15 @@ export class Game {
     const vb = dst.body ? dst.pv : ZERO;
     const rel = Math.hypot(va.x - vb.x, va.y - vb.y);
     if (rel < src.impact.minSpeed) return;
-    const dmg = src.body.mass() * rel * src.impact.mult * (dst.impactResist ?? 1);
+    let dmg;
+    if (src.impact.mode === 'energy') {
+      // dano pela energia cinética do impacto: k · ½ · m · v²_rel
+      const e = 0.5 * src.body.mass() * rel * rel;
+      dmg = Math.min(src.impact.max ?? Infinity, e * src.impact.k) * (dst.impactResist ?? 1);
+      src.lastImpact = { energy: e, damage: dmg, target: dst.kind, speed: rel };
+    } else {
+      dmg = src.body.mass() * rel * src.impact.mult * (dst.impactResist ?? 1);
+    }
     dst.takeDamage(dmg, src, 'impact');
   }
 
@@ -365,6 +380,15 @@ export class Game {
   toScreen(v) {
     _p.copy(v).project(this.camera);
     return { x: (_p.x * 0.5 + 0.5) * this.width, y: (-_p.y * 0.5 + 0.5) * this.height };
+  }
+
+  /** Ponto da tela (px) → ponto no plano de jogo z = 0. */
+  screenToPlane(sx, sy) {
+    _ndc.set((sx / this.width) * 2 - 1, -(sy / this.height) * 2 + 1);
+    _ray.setFromCamera(_ndc, this.camera);
+    const out = new THREE.Vector3();
+    _ray.ray.intersectPlane(_plane, out);
+    return { x: out.x, y: out.y };
   }
 
   resize() {

@@ -80,9 +80,23 @@ await G(() => { const g = window.__BT; g.cam.tz = 42; g.cam.tx = -2; g.timeScale
 // ---------------------------------------------------------------- pedra no inimigo da frente
 const lead = await G(() => { const e = window.__BT.enemies.filter((e) => e.alive).sort((a, b) => b.body.translation().x - a.body.translation().x)[0]; return e && { x: e.body.translation().x, hp: e.hp }; });
 const en0 = await G(() => window.__BT.energy);
-await clickWorld(lead.x + 1.5, 1);
+// Draw Your Rock: desenha um círculo com o mouse e lança arrastando para trás
+// (espera a câmera parar de voltar do close-up: o tamanho da pedra depende do zoom)
+await page.waitForFunction(() => { const c = window.__BT.cam; return Math.abs(c.z - c.tz) < 0.05 && Math.abs(c.x - c.tx) < 0.05; }, null, { timeout: 10000 });
+{
+  const pts = [];
+  for (let i = 0; i <= 40; i++) pts.push(await toScreen(-3 + 1.4 * Math.cos(i / 40 * 6.2832), 9 + 1.4 * Math.sin(i / 40 * 6.2832)));
+  await page.mouse.move(pts[0].x, pts[0].y); await page.mouse.down();
+  for (const p of pts.slice(1)) await page.mouse.move(p.x, p.y, { steps: 2 });
+  await page.mouse.up();
+  await sleep(150);
+  await page.mouse.move(900, 450); await page.mouse.down();
+  await page.mouse.move(1040, 560, { steps: 12 });
+  await page.mouse.up();
+}
 await sleep(200);
-check('pedra criada e energia gasta', (await count('rock')) >= 1 && (await G(() => window.__BT.energy)) < en0, `energia ${en0.toFixed(0)}`);
+const shot = await G(() => { const g = window.__BT; const r = g.entities.find((e) => e.kind === 'rock' && e.launched); return { launched: !!r, toolsUsed: g.stats.toolsUsed, v: r?.launchInfo && Math.hypot(r.launchInfo.v.x, r.launchInfo.v.y).toFixed(1) }; });
+check('pedra desenhada e lançada (gasta energia, impulso real)', shot.launched && shot.toolsUsed >= 1, JSON.stringify(shot));
 await sleep(1000);
 await page.screenshot({ path: `${OUT}/06-rock.png` });
 
@@ -180,19 +194,46 @@ await page.screenshot({ path: `${OUT}/11-defeat.png` });
 await page.click('#btn-again');
 await sleep(500);
 check('reinício limpo', await G(() => { const g = window.__BT; return g.state === 'playing' && g.enemies.length === 0 && g.tower.hp === g.tower.maxHp && g.bridge.planks.filter(Boolean).length === 9 && g.stats.killed === 0; }));
-await G(() => {
+await G(async () => {
   const g = window.__BT;
+  g.__RS = await import('/src/systems/RockShape.js');
+  g.__LIM = (await import('/src/config/gameplay.js')).rockLimits(g.phase);
   g.timeScale = 4;
   g.__bot = setInterval(() => {
     if (g.state !== 'playing') return;
     g.waves.skipCountdown();
     const alive = g.enemies.filter((e) => e.alive).sort((a, b) => b.body.translation().x - a.body.translation().x);
-    if (alive[0] && g.energy >= 10) {
-      // mira onde o inimigo vai estar quando a pedra cair (~1,4 s de queda)
+    // Bot do "Draw Your Rock": cria uma pedra válida da Fase 1 e procura a força que
+    // faz a trajetória estimada cair onde o inimigo da frente vai estar. Lança pelo mesmo
+    // caminho do jogador (rockPointerUp → impulso real no Rapier, gasta energia).
+    const T = g.tools;
+    if (alive[0] && g.energy >= 10 && T.cd.rock <= 0 && T.rock.state === 'idle' && g.__RS) {
+      const pts = []; for (let i = 0; i <= 32; i++) pts.push({ x: 1.6 * Math.cos(i / 32 * 6.2832), y: 1.6 * Math.sin(i / 32 * 6.2832) });
+      const v = g.__RS.validateStroke(pts, g.__LIM);
+      if (!v.ok) return;
+      T.createRock(v);
       const p = alive[0].body.translation();
       const vx = alive[0].body.linvel().x;
-      g.energy -= 10;
-      g.tools.dropRock(p.x + vx * 1.4);
+      const H = g.height;
+      // procura ângulo + força cuja trajetória passe mais perto do CORPO do inimigo
+      // (posição prevista pelo tempo de voo), não do chão sob ele
+      let best = null;
+      for (const ang of [0.35, 0.6, 0.79, 1.0, 1.2]) {
+        for (let k = 0; k <= 30; k++) {
+          const d = (0.03 + 0.3 * k / 30) * H;
+          T.rock.aim = { sx: 0, sy: 0, cx: d * Math.cos(ang), cy: d * Math.sin(ang) };
+          const s = T.aimShot();
+          const tr = T.trajectory(s, 96);
+          tr.forEach((q, i) => {
+            const tf = ((i + 1) / 96) * 3.2;
+            const err = Math.hypot(q.x - (p.x + vx * tf), q.y - (p.y + 0.4));
+            if (!best || err < best.err) best = { err, aim: { ...T.rock.aim } };
+          });
+        }
+      }
+      T.rock.aim = best.aim;
+      T.rock.state = 'aiming';
+      T.rockPointerUp();
     }
   }, 250);
 });

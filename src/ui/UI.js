@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TOOLS, TOOL_BY_ID } from '../systems/Tools.js';
+import { icon } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
 const _v = new THREE.Vector3();
@@ -30,8 +31,15 @@ export class UI {
     click('btn-play', () => g.startGame());
     click('btn-howto', () => $('howto').classList.toggle('hidden'));
     click('btn-resume', () => g.togglePause());
-    click('btn-restart', () => g.restart());
-    click('btn-menu', () => g.toMenu());
+    click('btn-restart', () => this.confirm({
+      title: 'Reiniciar fase?', text: 'O progresso desta partida será perdido.', yes: '↻ Reiniciar',
+    }).then((ok) => ok && g.restart()));
+    click('btn-menu', () => this.confirm({
+      title: 'Sair da partida?', text: 'Você volta ao menu principal e perde o progresso da fase.', yes: 'Sair',
+    }).then((ok) => ok && g.toMenu()));
+    click('btn-rock-cancel', () => g.tools.cancelAllRock());
+    click('confirm-yes', () => this.closeConfirm(true));
+    click('confirm-no', () => this.closeConfirm(false));
     click('btn-again', () => g.restart());
     click('btn-end-menu', () => g.toMenu());
     click('btn-pause', () => g.togglePause());
@@ -45,8 +53,9 @@ export class UI {
       const b = document.createElement('button');
       b.className = 'tool';
       b.dataset.tool = t.id;
-      b.title = `${t.name} (${t.key})`;
-      b.innerHTML = `<span class="key">${t.key}</span><span class="ico">${t.icon}</span><span class="nm">${t.name}</span><span class="cost">${t.cost ? `${t.cost} ⚡` : 'grátis'}</span><span class="cd"></span>`;
+      b.dataset.tip = `${t.name} · tecla ${t.key}`;
+      b.setAttribute('aria-label', `${t.name} (${t.key})`);
+      b.innerHTML = `<span class="key">${t.key}</span><span class="ico">${icon(t.icon)}</span><span class="nm">${t.name}</span><span class="cost">${t.cost ? `${t.cost}${icon('bolt', 'mini')}` : 'grátis'}</span><span class="cd"></span>`;
       b.addEventListener('click', (e) => { e.stopPropagation(); this.game.tools.select(t.id); });
       this.el.toolbar.appendChild(b);
       this.toolEls[t.id] = b;
@@ -57,10 +66,117 @@ export class UI {
   setTool(id) {
     for (const [k, b] of Object.entries(this.toolEls)) b.classList.toggle('active', k === id);
     this.el.hint.textContent = TOOL_BY_ID[id].hint;
-    this.el.cursor.textContent = TOOL_BY_ID[id].icon;
+    this.el.cursor.innerHTML = icon(TOOL_BY_ID[id].icon);
   }
 
-  setMuted(m) { this.el.mute.textContent = m ? '🔇' : '🔊'; }
+  setMuted(m) {
+    this.el.mute.innerHTML = icon(m ? 'mute' : 'sound');
+    this.toast(m ? '🔇 Som desligado' : '🔊 Som ligado', 'info', 1.4);
+  }
+
+  /**
+   * Painel de capacidade da pedra desenhada. v = resultado de validateStroke (ou null para esconder).
+   * Mostra cada limite da fase e marca em vermelho o que passou — nunca corrige o desenho.
+   */
+  rockMeter(v, limits) {
+    const panel = $('rock-panel');
+    if (!panel) return;
+    const st = this.game.tools?.rockState;
+    if (!v || !v.stats) {
+      if (st !== 'ready' && st !== 'aiming') panel.classList.add('hidden');
+      return;
+    }
+    panel.classList.remove('hidden');
+    $('rock-phase').textContent = `Fase ${this.game.phase}`;
+    const s = v.stats;
+    const rows = [
+      ['area', s.area, limits.maxArea, (x) => (+x.toFixed(2)).toString()],
+      ['volume', s.volume, limits.maxVolume, (x) => (+x.toFixed(2)).toString()],
+      ['mass', s.mass, limits.maxMass, (x) => (+x.toFixed(1)).toString()],
+      ['pieces', s.pieces, limits.maxPieces, (x) => `${x}`],
+    ];
+    for (const [k, val, max, fmt] of rows) {
+      const over = val > max;
+      const fill = $(`rm-${k}`);
+      fill.style.width = `${Math.min(100, (val / max) * 100)}%`;
+      fill.classList.toggle('over', over);
+      fill.parentElement.parentElement.classList.toggle('over', over);
+      $(`rm-${k}-t`).textContent = `${fmt(val)}/${fmt(max)}`;
+    }
+    if (st === 'drawing') this.rockStatus(v.ok || v.code !== 'limit' ? 'Feche o contorno e solte' : v.reason, v.code === 'limit' ? 'error' : 'info', true);
+  }
+
+  rockStatus(text, type = 'info', quiet = false) {
+    const m = $('rock-msg');
+    const st = this.game.tools?.rockState;
+    const holding = st === 'ready' || st === 'aiming';
+    $('btn-rock-cancel')?.classList.toggle('hidden', !holding);
+    if (holding) $('rock-panel')?.classList.remove('hidden');
+    if (m) { m.textContent = text; m.className = `rock-msg ${type}`; }
+    if (!quiet && (type === 'error' || type === 'success')) this.toast(text, type, 1.8);
+  }
+
+  /** Confete de celebração na vitória (DOM leve, some sozinho). */
+  celebrate(win) {
+    const box = $('confetti');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!win) return;
+    const colors = ['#FFC629', '#FF7626', '#852FE0', '#E83C43', '#ffffff'];
+    for (let i = 0; i < 28; i++) {
+      const s = document.createElement('span');
+      s.style.left = `${Math.random() * 100}%`;
+      s.style.background = colors[i % colors.length];
+      s.style.animationDelay = `${Math.random() * 0.5}s`;
+      s.style.setProperty('--dx', `${(Math.random() - 0.5) * 160}px`);
+      s.style.setProperty('--rot', `${Math.random() * 720 - 360}deg`);
+      box.appendChild(s);
+    }
+  }
+
+  /** Feedback visual quando uma ferramenta é recusada (sem energia). */
+  deny(id) {
+    const b = this.toolEls[id];
+    if (!b) return;
+    b.classList.remove('denied');
+    void b.offsetWidth;
+    b.classList.add('denied');
+  }
+
+  /** Notificação curta no topo. type: info | success | warn | error */
+  toast(text, type = 'info', dur = 2.2) {
+    const box = $('toasts');
+    if (!box) return;
+    const d = document.createElement('div');
+    d.className = `toast ${type}`;
+    d.textContent = text;
+    box.appendChild(d);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => { d.classList.add('out'); setTimeout(() => d.remove(), 320); }, dur * 1000);
+  }
+
+  /** Janela de confirmação. Retorna Promise<boolean>. */
+  confirm({ title = 'Tem certeza?', text = '', yes = 'Confirmar', no = 'Cancelar', danger = true } = {}) {
+    if (this._confirmResolve) this._confirmResolve(false);
+    $('confirm-title').textContent = title;
+    $('confirm-text').textContent = text;
+    $('confirm-yes').textContent = yes;
+    $('confirm-no').textContent = no;
+    $('confirm-yes').classList.toggle('btn-danger', danger);
+    $('confirm').querySelector('.modal').classList.toggle('danger', danger);
+    $('confirm').classList.remove('hidden');
+    this.confirmOpen = true;
+    $('confirm-no').focus({ preventScroll: true });
+    return new Promise((res) => { this._confirmResolve = res; });
+  }
+
+  closeConfirm(ok) {
+    $('confirm').classList.add('hidden');
+    this.confirmOpen = false;
+    const r = this._confirmResolve;
+    this._confirmResolve = null;
+    r?.(ok);
+  }
 
   show(name, on) { this.el[name].classList.toggle('hidden', !on); }
 
@@ -78,10 +194,11 @@ export class UI {
   showEnd(win, s) {
     const g = this.game;
     this.el.endTitle.textContent = win ? 'VITÓRIA!' : 'DERROTA...';
-    this.el.endTitle.style.color = win ? '#ffc93c' : '#ff6a6a';
+    this.el.end.classList.toggle('lose', !win);
     const ratio = g.tower.hp / g.tower.maxHp;
     const stars = win ? (ratio > 0.75 ? 3 : ratio > 0.4 ? 2 : 1) : 0;
-    this.el.endStars.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+    this.el.endStars.innerHTML = `<span class="on">${icon('star')}</span>`.repeat(stars) + `<span class="off">${icon('star')}</span>`.repeat(3 - stars);
+    this.celebrate(win);
     const mm = Math.floor(s.time / 60), ss = String(Math.floor(s.time % 60)).padStart(2, '0');
     const causes = Object.entries(s.causes).map(([k, v]) => `${CAUSE_NAMES[k] || k}: ${v}`).join(' · ') || '—';
     this.el.endStats.innerHTML = `
